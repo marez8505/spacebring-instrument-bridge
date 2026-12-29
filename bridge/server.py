@@ -1,10 +1,16 @@
 import http.server
 import json
+import secrets
 import urllib.parse
 import os
 import mimetypes
 from pathlib import Path
 from typing import Dict, Any
+
+# Per-process CSRF token. The dashboard fetches it same-origin and echoes it in
+# X-CSRF-Token; cross-origin pages cannot read it or set custom headers without
+# a preflight this server no longer approves (no wildcard CORS).
+_CSRF_TOKEN = secrets.token_hex(32)
 
 from .db import init_db, seed_default_instruments, get_db_connection
 from .importer import SpacebringImporter
@@ -25,9 +31,6 @@ class BridgeAPIHandler(http.server.SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
         self.wfile.write(body)
 
@@ -38,15 +41,11 @@ class BridgeAPIHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         if filename:
             self.send_header("Content-Disposition", f"attachment; filename=\"{filename}\"")
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
 
     def do_OPTIONS(self):
         self.send_response(200)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
 
     def do_GET(self):
@@ -153,6 +152,8 @@ class BridgeAPIHandler(http.server.SimpleHTTPRequestHandler):
                 filename = f"spacebring_lab_invoice_{comp_id or 'all'}.csv"
                 return self._send_text(csv_data, content_type="text/csv", filename=filename)
 
+            elif path == "/api/csrf-token":
+                return self._send_json({"token": _CSRF_TOKEN})
             else:
                 return self._send_json({"error": "Endpoint not found"}, status=404)
 
@@ -170,6 +171,10 @@ class BridgeAPIHandler(http.server.SimpleHTTPRequestHandler):
             payload = json.loads(post_data.decode("utf-8")) if post_data else {}
         except Exception:
             payload = {}
+
+        token = self.headers.get("X-CSRF-Token", "")
+        if not secrets.compare_digest(token, _CSRF_TOKEN):
+            return self._send_json({"error": "CSRF token missing or invalid"}, status=403)
 
         inst_mgr = InstrumentManager(self.db_path)
         qual_mgr = QualificationManager(self.db_path)
