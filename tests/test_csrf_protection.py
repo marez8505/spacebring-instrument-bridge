@@ -50,6 +50,8 @@ class CsrfProtectionTests(unittest.TestCase):
         if origin is not None:
             req.add_header("Origin", origin)
         try:
+            # Test client only: hardcoded 127.0.0.1 test server, no user-controlled URL.
+            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
             with urllib.request.urlopen(req, timeout=5) as resp:
                 return resp.status, resp.headers, resp.read()
         except urllib.error.HTTPError as exc:
